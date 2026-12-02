@@ -1,0 +1,16 @@
+[build]
+  publish = "netlify_frontend"
+
+# Proxy /api/* requests from your Netlify site to your deployed FastAPI backend.
+# Replace https://your-backend.onrender.com with your actual Render / Cloud Run / Railway URL.
+[[redirects]]
+  from = "/api/*"
+  to = "https://your-backend.onrender.com/api/:splat"
+  status = 200
+  force = true
+
+[[headers]]
+  for = "/*"
+  [headers.values]
+    X-Frame-Options = "SAMEORIGIN"
+    X-Content-Type-Options = "nosniff"

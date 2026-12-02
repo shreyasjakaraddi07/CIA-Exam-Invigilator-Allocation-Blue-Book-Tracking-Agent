@@ -3,16 +3,17 @@
 from __future__ import annotations
 
 import csv
+import io
 import json
 import re
+import xml.etree.ElementTree as ET
+import zipfile
 from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-import docx
 import openpyxl
 import pdfplumber
-import pymupdf
 
 from src.config import Settings, get_settings
 from src.database import compute_exam_window
@@ -385,15 +386,29 @@ def _parse_scanned_pdf_with_vision(file_path: Path, settings: Settings | None = 
             "Set OPENROUTER_API_KEY or GEMINI_API_KEY in .env, or upload a digital PDF/Word/text export."
         )
 
-    doc = pymupdf.open(str(file_path))
     png_pages: list[bytes] = []
     try:
-        for page_num in range(len(doc)):
-            page = doc[page_num]
-            pix = page.get_pixmap(dpi=200)
-            png_pages.append(pix.tobytes("png"))
-    finally:
-        doc.close()
+        import pymupdf
+
+        doc = pymupdf.open(str(file_path))
+        try:
+            for page_num in range(len(doc)):
+                pix = doc[page_num].get_pixmap(dpi=200)
+                png_pages.append(pix.tobytes("png"))
+        finally:
+            doc.close()
+    except ImportError:
+        import pypdfium2
+
+        pdf_doc = pypdfium2.PdfDocument(str(file_path))
+        try:
+            for page_num in range(len(pdf_doc)):
+                pil_img = pdf_doc[page_num].render(scale=2.0).to_pil()
+                buf = io.BytesIO()
+                pil_img.save(buf, format="PNG")
+                png_pages.append(buf.getvalue())
+        finally:
+            pdf_doc.close()
 
     prompt = (
         "You are reading a scanned college exam seating arrangement sheet for DSCE Bengaluru.\n"
@@ -510,6 +525,52 @@ def _parse_scanned_pdf_with_vision(file_path: Path, settings: Settings | None = 
     )
 
 
+def _read_docx_content(path: Path) -> tuple[list[str], list[list[list[str | None]]]]:
+    """Extract paragraphs and tables from a .docx file using python-docx or stdlib XML fallback."""
+    try:
+        import docx
+
+        doc = docx.Document(str(path))
+        paragraphs = [p.text for p in doc.paragraphs if p.text.strip()]
+        tables: list[list[list[str | None]]] = []
+        for tbl in doc.tables:
+            grid: list[list[str | None]] = []
+            for row in tbl.rows:
+                grid.append([c.text.strip() for c in row.cells])
+            tables.append(grid)
+        return paragraphs, tables
+    except ImportError:
+        ns = {"w": "http://schemas.openxmlformats.org/wordprocessingml/2006/main"}
+        with zipfile.ZipFile(str(path), "r") as zf:
+            xml_bytes = zf.read("word/document.xml")
+        root = ET.fromstring(xml_bytes)
+        body = root.find("w:body", ns)
+        paragraphs: list[str] = []
+        tables: list[list[list[str | None]]] = []
+        if body is None:
+            return paragraphs, tables
+
+        for child in body:
+            tag = child.tag.split("}")[-1]
+            if tag == "p":
+                txt = "".join(t.text or "" for t in child.findall(".//w:t", ns)).strip()
+                if txt:
+                    paragraphs.append(txt)
+            elif tag == "tbl":
+                grid = []
+                for tr in child.findall("w:tr", ns):
+                    row_cells: list[str | None] = []
+                    for tc in tr.findall("w:tc", ns):
+                        c_txt = " ".join(
+                            "".join(t.text or "" for t in p.findall(".//w:t", ns)).strip()
+                            for p in tc.findall("w:p", ns)
+                        ).strip()
+                        row_cells.append(c_txt)
+                    grid.append(row_cells)
+                tables.append(grid)
+        return paragraphs, tables
+
+
 def parse_seating_file(file_path: str | Path, settings: Settings | None = None) -> ParseResult:
     """Parse a college seating PDF, Word (.docx), or plain text file.
 
@@ -526,17 +587,8 @@ def parse_seating_file(file_path: str | Path, settings: Settings | None = None) 
         return parse_seating_text(text, source_file=path.name)
 
     if ext == ".docx":
-        doc = docx.Document(str(path))
-        paragraphs = [p.text for p in doc.paragraphs if p.text.strip()]
-        tables: list[list[list[str | None]]] = []
-        table_lines: list[str] = []
-        for tbl in doc.tables:
-            grid: list[list[str | None]] = []
-            for row in tbl.rows:
-                cells = [c.text.strip() for c in row.cells]
-                grid.append(cells)
-                table_lines.append(" | ".join(cells))
-            tables.append(grid)
+        paragraphs, tables = _read_docx_content(path)
+        table_lines = [" | ".join(str(c or "") for c in row) for tbl in tables for row in tbl]
         full_text = "\n".join(paragraphs + table_lines)
         return parse_seating_text(full_text, source_file=path.name, tables=tables)
 
@@ -700,11 +752,8 @@ def parse_timetable_file(file_path: str | Path) -> list[dict[str, str]]:
 
     ext = path.suffix.lower()
     if ext == ".docx":
-        doc = docx.Document(str(path))
-        table_rows: list[list[str]] = []
-        for tbl in doc.tables:
-            for r in tbl.rows:
-                table_rows.append([c.text.strip() for c in r.cells])
+        _, tables = _read_docx_content(path)
+        table_rows = [[str(c or "") for c in row] for tbl in tables for row in tbl]
         if len(table_rows) < 2:
             raise ValueError("No timetable table found in Word document.")
         cols = [str(c).strip().lower().replace(" ", "_") for c in table_rows[0]]

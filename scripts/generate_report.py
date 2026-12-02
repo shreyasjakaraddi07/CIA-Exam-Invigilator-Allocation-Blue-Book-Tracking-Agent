@@ -271,6 +271,6 @@ def build_report(output_path: Path, test_summary: str) -> Path:
 if __name__ == "__main__":
     out = build_report(
         Path("docs/DSCE_CIA_Invigilation_and_Blue_Book_Agent_Report.docx"),
-        test_summary="15/15 pytest unit tests passed",
+        test_summary="17/17 pytest unit tests passed",
     )
     print(f"Generated report at {out}")

@@ -3,18 +3,13 @@
 from __future__ import annotations
 
 import html
+import zipfile
 from datetime import datetime
 from io import BytesIO
 from pathlib import Path
 from typing import Any
+from xml.sax.saxutils import escape as xml_escape
 
-import docx
-from docx.enum.section import WD_ORIENT
-from docx.enum.table import WD_ALIGN_VERTICAL, WD_TABLE_ALIGNMENT
-from docx.enum.text import WD_ALIGN_PARAGRAPH
-from docx.oxml import OxmlElement
-from docx.oxml.ns import qn
-from docx.shared import Inches, Pt, RGBColor
 from reportlab.lib import colors
 from reportlab.lib.enums import TA_CENTER, TA_LEFT, TA_RIGHT
 from reportlab.lib.pagesizes import A4, landscape
@@ -347,6 +342,50 @@ def export_allocations_pdf(
     return buf.getvalue()
 
 
+def _minimal_docx_bytes(paragraphs: list[str], headers: list[str], rows: list[list[str]]) -> bytes:
+    """Pure-stdlib minimal valid .docx fallback when lxml/python-docx DLLs are blocked by OS policy."""
+    w_ns = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+    p_xml = "".join(
+        f'<w:p><w:r><w:t>{xml_escape(p)}</w:t></w:r></w:p>' for p in paragraphs
+    )
+    all_rows = [headers, *rows]
+    tr_xml_list: list[str] = []
+    for r in all_rows:
+        tcs = "".join(
+            f'<w:tc><w:p><w:r><w:t>{xml_escape(str(c))}</w:t></w:r></w:p></w:tc>'
+            for c in r
+        )
+        tr_xml_list.append(f"<w:tr>{tcs}</w:tr>")
+    tbl_xml = f"<w:tbl>{''.join(tr_xml_list)}</w:tbl>" if all_rows else ""
+    doc_xml = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        f'<w:document xmlns:w="{w_ns}"><w:body>{p_xml}{tbl_xml}<w:sectPr/></w:body></w:document>'
+    )
+    content_types = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+        '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+        '<Default Extension="xml" ContentType="application/xml"/>'
+        '<Override PartName="/word/document.xml" '
+        'ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>'
+        "</Types>"
+    )
+    rels = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+        '<Relationship Id="rId1" '
+        'Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" '
+        'Target="word/document.xml"/>'
+        "</Relationships>"
+    )
+    buf = BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("[Content_Types].xml", content_types)
+        zf.writestr("_rels/.rels", rels)
+        zf.writestr("word/document.xml", doc_xml)
+    return buf.getvalue()
+
+
 def export_allocations_docx(
     allocations: list[dict[str, Any]],
     exam_title: str = "3rd and 5th sem Continuous Internal Assessment Test-I",
@@ -355,6 +394,27 @@ def export_allocations_docx(
     """Export Staff Duty Allotment in the official DSCE Portrait Word (.docx) format."""
     headers, rows, date_spans = _build_staff_duty_matrix(allocations)
     subtitle_month = month_year or _infer_month_year(allocations)
+
+    try:
+        import docx
+        from docx.enum.table import WD_ALIGN_VERTICAL, WD_TABLE_ALIGNMENT
+        from docx.enum.text import WD_ALIGN_PARAGRAPH
+        from docx.oxml import OxmlElement
+        from docx.oxml.ns import qn
+        from docx.shared import Inches, Pt
+    except ImportError:
+        return _minimal_docx_bytes(
+            [
+                "DAYANANDA SAGAR COLLEGE OF ENGINEERING",
+                "(An Autonomous Institute Affiliated to VTU, Belagavi)",
+                "Shavige Malleshwara Hills, Kumaraswamy Layout, Bengaluru-560078",
+                exam_title,
+                subtitle_month,
+                "Staff Duty Allotment",
+            ],
+            headers,
+            rows,
+        )
 
     doc = docx.Document()
     section = doc.sections[0]
@@ -513,6 +573,14 @@ def _blue_book_rows(records: list[dict[str, Any]]) -> tuple[list[str], list[list
 
 
 def _build_word_table_bytes(title: str, headers: list[str], rows: list[list[str]]) -> bytes:
+    try:
+        import docx
+        from docx.enum.section import WD_ORIENT
+        from docx.enum.table import WD_TABLE_ALIGNMENT
+        from docx.shared import Inches, Pt, RGBColor
+    except ImportError:
+        return _minimal_docx_bytes([INSTITUTION_NAME, DEPARTMENT_NAME, title], headers, rows)
+
     doc = docx.Document()
     section = doc.sections[0]
     section.orientation = WD_ORIENT.LANDSCAPE

@@ -115,5 +115,28 @@ Edit `.env`:
 
 ### Run Unit Tests
 ```powershell
-.venv\Scripts\pytest.exe -v
+.venv\Scripts\python.exe -m pytest -v
 ```
+
+---
+
+## Deploying Publicly (Netlify Frontend + FastAPI Backend)
+
+Because teachers click **Confirm / Decline** links from their own phones/laptops, `APP_BASE_URL` must point to a public `https://` URL instead of `http://localhost:8501`.
+
+### 1. Deploy the FastAPI Backend (`api.py`) on Render / Cloud Run
+- Connect your GitHub repository to **Render** (`render.yaml` is included) or deploy the `Dockerfile` on **Google Cloud Run** / **Railway**.
+- Set these environment variables on your backend host:
+  - `APP_BASE_URL=https://<your-netlify-site>.netlify.app`
+  - `GOOGLE_CREDENTIALS_JSON` = full JSON contents of your local `credentials.json`
+  - `GOOGLE_TOKEN_JSON` = full JSON contents of your local `token.json`
+  - `OPENROUTER_API_KEY` (or `GEMINI_API_KEY`), `COORDINATOR_EMAIL`, `GOOGLE_CALENDAR_ID=primary`
+  - `DATABASE_PATH=/var/data/invigilation.db` (with Render persistent disk mounted at `/var/data`)
+
+### 2. Deploy the Frontend (`netlify_frontend/`) on Netlify
+1. Edit [netlify.toml](file:///c:/Users/sapta/Downloads/exam-invigilation-agent/netlify.toml) and replace `https://your-backend.onrender.com` with your live FastAPI backend URL, then push to GitHub.
+2. In **Netlify** -> **Add new site -> Import an existing project** -> select this GitHub repo:
+   - **Publish directory:** `netlify_frontend`
+   - **Build command:** *(leave empty)*
+3. Open `https://<your-netlify-site>.netlify.app` — teacher **Confirm / Decline** email links (`/?action=confirm&token=...`) now work from any device worldwide.
+

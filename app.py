@@ -61,6 +61,7 @@ def save_env_config(
     calendar_id: str = "primary",
     coordinator_email: str = "",
     exam_office_email: str = "",
+    app_base_url: str = "",
 ) -> None:
     """Persist API & department settings into .env and update current process env."""
     env_path = Path(".env")
@@ -76,6 +77,8 @@ def save_env_config(
         "COORDINATOR_EMAIL": coordinator_email.strip(),
         "EXAM_OFFICE_EMAIL": exam_office_email.strip(),
     }
+    if app_base_url.strip():
+        updates["APP_BASE_URL"] = app_base_url.strip().rstrip("/")
     for k, v in updates.items():
         set_key(str(env_path), k, v)
         os.environ[k] = v
@@ -921,6 +924,10 @@ def main() -> None:
             s_cal_id = st.text_input("GOOGLE_CALENDAR_ID", value=settings.google_calendar_id)
             s_coord = st.text_input("COORDINATOR_EMAIL", value=settings.coordinator_email)
             s_office = st.text_input("EXAM_OFFICE_EMAIL", value=settings.exam_office_email)
+            s_base_url = st.text_input(
+                "APP_BASE_URL (Public URL for Confirm/Decline email links, e.g. https://your-site.netlify.app)",
+                value=settings.app_base_url,
+            )
             if st.form_submit_button("Save Settings to .env", type="primary"):
                 save_env_config(
                     openrouter_api_key=s_or_key,
@@ -931,6 +938,7 @@ def main() -> None:
                     calendar_id=s_cal_id,
                     coordinator_email=s_coord,
                     exam_office_email=s_office,
+                    app_base_url=s_base_url,
                 )
                 st.success("Saved settings to .env!")
                 st.rerun()

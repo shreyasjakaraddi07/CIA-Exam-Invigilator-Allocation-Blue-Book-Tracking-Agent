@@ -1,0 +1,224 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>DSCE Cyber Security - CIA Invigilation & Blue Book Agent</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <img src="dsce_logo.png" alt="DSCE Logo" class="logo" />
+      <div>
+        <h1>CIA Exam Invigilator Allocation &amp; Blue Book Tracking Agent</h1>
+        <p>Department of Computer Science and Engineering (Cyber Security) | DSCE, Bengaluru</p>
+      </div>
+    </div>
+    <div class="status-pill" id="backendStatusPill">Connecting...</div>
+  </header>
+
+  <!-- Teacher Email Confirm / Decline View (shown when ?action=confirm|decline&token=... is present) -->
+  <main class="container">
+    <section id="confirmCardView" class="card hidden">
+      <h2 id="confirmCardTitle">Processing Duty Response...</h2>
+      <div id="confirmCardBody" class="notice">Please wait while we record your response.</div>
+      <button id="openDashboardBtn" class="btn secondary hidden">Open Coordinator Dashboard</button>
+    </section>
+
+    <div id="dashboardView">
+      <div class="metrics-bar">
+        <div class="metric-box"><span id="mTeachers">-</span><small>Faculty</small></div>
+        <div class="metric-box"><span id="mSessions">-</span><small>Room Sessions</small></div>
+        <div class="metric-box"><span id="mAllocs">-</span><small>Active Allocations</small></div>
+        <div class="metric-box"><span id="mBlueBooks">-</span><small>Blue Book Records</small></div>
+        <button id="runMonitorBtn" class="btn secondary">Run Monitoring Check Now</button>
+      </div>
+      <div id="globalBanner" class="notice hidden"></div>
+
+      <nav class="tabs">
+        <button class="tab-btn active" data-tab="tab1">1. Seating Upload &amp; Confirm</button>
+        <button class="tab-btn" data-tab="tab2">2. Invigilator Allocation</button>
+        <button class="tab-btn" data-tab="tab3">3. Blue Book Record</button>
+        <button class="tab-btn" data-tab="tab4">4. AI Agent Chatbot</button>
+        <button class="tab-btn" data-tab="tab5">5. Faculty, Timetable &amp; Setup</button>
+      </nav>
+
+      <!-- TAB 1 -->
+      <section id="tab1" class="tab-panel active">
+        <div class="card">
+          <h2>Upload College Seating Sheet (PDF, Word, or Text)</h2>
+          <p class="hint">
+            The college provides the seating plan. This system extracts room numbers, dates, times (+1.5h end time),
+            and filled student counts per semester without generating or altering seating.
+          </p>
+          <div class="row-actions">
+            <input type="file" id="seatingFilesInput" accept=".pdf,.docx,.txt" multiple />
+            <button id="parseSeatingBtn" class="btn primary">Parse Seating File(s)</button>
+          </div>
+          <div id="parseWarnings"></div>
+
+          <div id="parseReviewBox" class="hidden">
+            <h3>Review &amp; Confirm Parsed Room Sessions</h3>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Date (YYYY-MM-DD)</th>
+                    <th>Start (HH:MM)</th>
+                    <th>Room No</th>
+                    <th>5th Sem</th>
+                    <th>3rd Sem</th>
+                    <th>Total</th>
+                    <th>Remove</th>
+                  </tr>
+                </thead>
+                <tbody id="parseReviewBody"></tbody>
+              </table>
+            </div>
+            <div class="row-actions">
+              <button id="addPreviewRowBtn" class="btn secondary">+ Add Room Row</button>
+              <button id="confirmSaveSessionsBtn" class="btn primary">Confirm &amp; Save Sessions</button>
+              <button id="discardPreviewBtn" class="btn danger">Discard</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="card">
+          <h3>Saved Exam Room Sessions</h3>
+          <div id="sessionsTableWrap" class="table-wrap"></div>
+        </div>
+      </section>
+
+      <!-- TAB 2 -->
+      <section id="tab2" class="tab-panel">
+        <div class="card">
+          <h2>Invigilator Allocation &amp; Audit Log</h2>
+          <label class="checkbox-label">
+            <input type="checkbox" id="checkCalendarBox" />
+            Check Shared Google Calendar for class conflicts (unchecked = pick directly from DB &amp; email)
+          </label>
+          <div class="row-actions">
+            <button id="autoAllocateBtn" class="btn primary">Auto-Allocate Invigilators &amp; Email Them</button>
+            <button id="resendPendingBtn" class="btn secondary">Resend Pending Invites (Current Sender)</button>
+            <button id="checkConfirmBtn" class="btn secondary">Check Confirmations (Replies &amp; 2h Rule)</button>
+          </div>
+
+          <div class="row-actions" style="margin-top:12px;">
+            <input type="text" id="examTitleInput" value="3rd and 5th sem Continuous Internal Assessment Test-I" style="flex:1;min-width:260px;" />
+            <button id="exportAllocPdfBtn" class="btn secondary">Export Staff Duty Allotment (PDF)</button>
+            <button id="exportAllocDocxBtn" class="btn secondary">Export Staff Duty Allotment (Word)</button>
+          </div>
+
+          <div id="allocationsTableWrap" class="table-wrap"></div>
+
+          <div id="manualOverrideBox" class="subcard hidden">
+            <h3>Manual Action / Override on Pending Allocation</h3>
+            <div class="row-actions">
+              <select id="pendingAllocSelect"></select>
+              <button id="markConfirmedBtn" class="btn primary">Mark Confirmed + Sync Calendar</button>
+              <button id="markDeclinedBtn" class="btn danger">Mark Declined + Auto-Replace</button>
+              <button id="forceReplaceBtn" class="btn secondary">Force Replace Now</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="card">
+          <h3>Full Allocation &amp; Replacement Audit Log</h3>
+          <div id="logsTableWrap" class="table-wrap"></div>
+        </div>
+      </section>
+
+      <!-- TAB 3 -->
+      <section id="tab3" class="tab-panel">
+        <div class="card">
+          <h2>Blue Book Allocation Record &amp; Return Tracking</h2>
+          <div class="row-actions">
+            <button id="exportBbPdfBtn" class="btn secondary">Export Blue Books (PDF)</button>
+            <button id="exportBbDocxBtn" class="btn secondary">Export Blue Books (Word)</button>
+            <button id="checkLateBbBtn" class="btn secondary">Check Late Blue Books (2h Post-Exam)</button>
+            <button id="resetExamBtn" class="btn danger">Reset Exam Data for Next Exam</button>
+          </div>
+          <div id="blueBooksTableWrap" class="table-wrap"></div>
+
+          <div id="recordBbBox" class="subcard hidden">
+            <h3>Record Blue Books Received</h3>
+            <div class="grid-form">
+              <select id="bbSessionSelect"></select>
+              <input type="number" id="bbReceivedInput" min="0" max="500" placeholder="Blue books received" />
+              <input type="text" id="bbRemarksInput" placeholder="Remarks (optional)" />
+              <label class="checkbox-label">
+                <input type="checkbox" id="bbAutoResetBox" checked />
+                Auto-reset exam data once all rooms are Received
+              </label>
+              <button id="saveBbBtn" class="btn primary">Save Return Count</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 4 -->
+      <section id="tab4" class="tab-panel">
+        <div class="card">
+          <h2>Agentic AI Coordinator Assistant</h2>
+          <p class="hint">Ask questions like "Who is invigilating room CDS 104?" or "Which rooms have not returned blue books?".</p>
+          <div id="chatMessages" class="chat-box"></div>
+          <div class="row-actions">
+            <input type="text" id="chatInput" placeholder="Ask the Invigilation &amp; Blue Book Agent..." style="flex:1;" />
+            <button id="sendChatBtn" class="btn primary">Send</button>
+            <button id="clearChatBtn" class="btn secondary">Clear</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 5 -->
+      <section id="tab5" class="tab-panel">
+        <div class="grid-two">
+          <div class="card">
+            <h2>1. Faculty List</h2>
+            <div class="row-actions">
+              <input type="file" id="teachersFileInput" accept=".csv,.xlsx,.xls,.json" />
+              <button id="importTeachersBtn" class="btn secondary">Import Teachers</button>
+            </div>
+            <div class="grid-form" style="margin-top:10px;">
+              <input type="text" id="tNameInput" placeholder="Teacher Name" />
+              <input type="email" id="tEmailInput" placeholder="Teacher Email" />
+              <input type="text" id="tCodeInput" placeholder="Short Code / Initials (optional)" />
+              <button id="addTeacherBtn" class="btn primary">Add / Update Teacher</button>
+            </div>
+            <div id="teachersTableWrap" class="table-wrap"></div>
+            <div class="row-actions">
+              <select id="removeTeacherSelect"></select>
+              <button id="removeTeacherBtn" class="btn danger">Remove Selected Teacher</button>
+            </div>
+          </div>
+
+          <div class="card">
+            <h2>2. Timetable &amp; Backend Connection</h2>
+            <div class="row-actions">
+              <input type="file" id="timetableFileInput" accept=".csv,.xlsx,.xls,.json,.docx" />
+              <button id="importTimetableBtn" class="btn secondary">Load Timetable</button>
+            </div>
+            <div class="row-actions" style="margin-top:8px;">
+              <button id="syncCalendarBtn" class="btn primary">Sync Timetable to Shared Google Calendar</button>
+            </div>
+            <div id="timetableTableWrap" class="table-wrap"></div>
+
+            <div class="subcard">
+              <h3>Backend API URL</h3>
+              <p class="hint">Leave blank to use Netlify's <code>/api/*</code> proxy (configured in <code>netlify.toml</code>), or enter your FastAPI backend URL (e.g. <code>https://your-app.onrender.com</code>).</p>
+              <div class="row-actions">
+                <input type="url" id="apiBaseInput" placeholder="https://your-backend.onrender.com" style="flex:1;" />
+                <button id="saveApiBaseBtn" class="btn primary">Save &amp; Reconnect</button>
+              </div>
+              <div id="systemDetailsBox" class="hint" style="margin-top:8px;"></div>
+            </div>
+          </div>
+        </div>
+      </section>
+    </div>
+  </main>
+
+  <script src="app.js"></script>
+</body>
+</html>

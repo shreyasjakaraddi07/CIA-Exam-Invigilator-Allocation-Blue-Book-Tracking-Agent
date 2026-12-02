@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import json
 import re
 from datetime import datetime, timedelta
 from email.mime.multipart import MIMEMultipart
@@ -28,7 +29,7 @@ class GoogleAPIError(RuntimeError):
 
 
 def get_google_credentials(settings: Settings | None = None) -> Credentials:
-    """Load valid Google OAuth2 credentials from token.json or refresh them."""
+    """Load valid Google OAuth2 credentials from token.json or GOOGLE_TOKEN_JSON env var."""
     cfg = settings or get_settings()
     token_path = Path(cfg.google_token_path)
     creds_path = Path(cfg.google_credentials_path)
@@ -36,6 +37,12 @@ def get_google_credentials(settings: Settings | None = None) -> Credentials:
     creds: Credentials | None = None
     if token_path.exists():
         creds = Credentials.from_authorized_user_file(str(token_path), GOOGLE_SCOPES)
+    elif cfg.google_token_json:
+        try:
+            token_info = json.loads(cfg.google_token_json)
+            creds = Credentials.from_authorized_user_info(token_info, GOOGLE_SCOPES)
+        except Exception as exc:
+            raise GoogleAuthError(f"Invalid GOOGLE_TOKEN_JSON environment value: {exc}") from exc
 
     if creds and creds.valid:
         return creds
@@ -43,7 +50,11 @@ def get_google_credentials(settings: Settings | None = None) -> Credentials:
     if creds and creds.expired and creds.refresh_token:
         try:
             creds.refresh(Request())
-            token_path.write_text(creds.to_json(), encoding="utf-8")
+            if token_path.exists() or not cfg.google_token_json:
+                try:
+                    token_path.write_text(creds.to_json(), encoding="utf-8")
+                except OSError:
+                    pass
             return creds
         except Exception as exc:
             raise GoogleAuthError(
@@ -51,18 +62,28 @@ def get_google_credentials(settings: Settings | None = None) -> Credentials:
                 "Please re-authenticate using the Setup page or `python -m src.google_services`."
             ) from exc
 
-    if not creds_path.exists():
+    if not creds_path.exists() and not cfg.google_credentials_json:
         raise GoogleAuthError(
-            f"Google OAuth credentials file not found at '{creds_path}'. "
+            f"Google OAuth credentials file not found at '{creds_path}' (and GOOGLE_CREDENTIALS_JSON not set). "
             "Download your OAuth 2.0 Desktop Client JSON from Google Cloud Console, "
             "save it as 'credentials.json', and authorize Gmail + Calendar."
         )
 
     raise GoogleAuthError(
-        f"Google OAuth token not found at '{token_path}'. "
+        f"Google OAuth token not found at '{token_path}' (and GOOGLE_TOKEN_JSON not set). "
         "Run OAuth authorization first via the Dashboard Setup tab or "
         "`python -m src.google_services`."
     )
+
+
+def has_google_credentials_configured(settings: Settings | None = None) -> bool:
+    cfg = settings or get_settings()
+    return Path(cfg.google_credentials_path).exists() or bool(cfg.google_credentials_json)
+
+
+def has_google_token_configured(settings: Settings | None = None) -> bool:
+    cfg = settings or get_settings()
+    return Path(cfg.google_token_path).exists() or bool(cfg.google_token_json)
 
 
 def run_oauth_flow(
@@ -74,11 +95,15 @@ def run_oauth_flow(
     cfg = settings or get_settings()
     creds_path = Path(cfg.google_credentials_path)
     token_path = Path(cfg.google_token_path)
-    if not creds_path.exists():
+    if creds_path.exists():
+        flow = InstalledAppFlow.from_client_secrets_file(str(creds_path), GOOGLE_SCOPES)
+    elif cfg.google_credentials_json:
+        client_config = json.loads(cfg.google_credentials_json)
+        flow = InstalledAppFlow.from_client_config(client_config, GOOGLE_SCOPES)
+    else:
         raise GoogleAuthError(
-            f"Cannot start OAuth flow: '{creds_path}' does not exist."
+            f"Cannot start OAuth flow: '{creds_path}' does not exist and GOOGLE_CREDENTIALS_JSON is not set."
         )
-    flow = InstalledAppFlow.from_client_secrets_file(str(creds_path), GOOGLE_SCOPES)
     auth_kwargs: dict[str, Any] = {"access_type": "offline"}
     if select_account:
         auth_kwargs["prompt"] = "select_account consent"
@@ -98,7 +123,7 @@ def clear_google_token(settings: Settings | None = None) -> None:
 def get_authorized_sender_email(settings: Settings | None = None) -> str | None:
     """Return the currently authorized Gmail sender address, or None if not authorized."""
     cfg = settings or get_settings()
-    if not Path(cfg.google_token_path).exists():
+    if not has_google_token_configured(cfg):
         return None
     try:
         creds = get_google_credentials(cfg)

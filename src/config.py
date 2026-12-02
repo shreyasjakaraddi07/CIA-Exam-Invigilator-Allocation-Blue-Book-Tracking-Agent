@@ -53,6 +53,12 @@ class Settings:
     google_token_path: Path = field(
         default_factory=lambda: Path(os.getenv("GOOGLE_TOKEN_PATH", "token.json"))
     )
+    google_credentials_json: str = field(
+        default_factory=lambda: os.getenv("GOOGLE_CREDENTIALS_JSON", "").strip()
+    )
+    google_token_json: str = field(
+        default_factory=lambda: os.getenv("GOOGLE_TOKEN_JSON", "").strip()
+    )
     google_calendar_id: str = field(
         default_factory=lambda: os.getenv("GOOGLE_CALENDAR_ID", "primary").strip()
     )
@@ -65,6 +71,9 @@ class Settings:
     )
     app_base_url: str = field(
         default_factory=lambda: os.getenv("APP_BASE_URL", "http://localhost:8501").rstrip("/")
+    )
+    cors_origins: str = field(
+        default_factory=lambda: os.getenv("CORS_ORIGINS", "*").strip()
     )
     scheduler_interval_seconds: int = field(
         default_factory=lambda: int(os.getenv("SCHEDULER_INTERVAL_SECONDS", "60"))

@@ -7,10 +7,9 @@ from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
 
-import docx
 import pytest
 from reportlab.lib.pagesizes import A4
-from reportlab.platypus import SimpleDocTemplate, Table
+from reportlab.platypus import SimpleDocTemplate, Spacer, Table
 
 from src.config import Settings
 from src.database import Database
@@ -208,19 +207,16 @@ def test_parse_digital_pdf_and_docx_tables(tmp_path: Path):
     assert pdf_res.sessions[0].sem_3_students == 2
     assert pdf_res.sessions[0].total_students == 5
 
-    # Create a real Word (.docx) seating export
+    # Create a real Word (.docx) seating export via pure stdlib fallback-safe helper
+    from src.exporters import _minimal_docx_bytes
+
     docx_path = tmp_path / "cia_seating.docx"
-    wdoc = docx.Document()
-    wdoc.add_paragraph("Date: 11/12/2026  Time: 09:30 AM")
-    wdoc.add_paragraph("Room No: CDS 104")
-    wtbl = wdoc.add_table(rows=3, cols=2)
-    wtbl.rows[0].cells[0].text = "5th Sem"
-    wtbl.rows[0].cells[1].text = "3rd Sem"
-    wtbl.rows[1].cells[0].text = "1DS23CY001"
-    wtbl.rows[1].cells[1].text = "1DS24CY001"
-    wtbl.rows[2].cells[0].text = "1DS23CY002"
-    wtbl.rows[2].cells[1].text = "Empty"
-    wdoc.save(str(docx_path))
+    docx_bytes = _minimal_docx_bytes(
+        ["Date: 11/12/2026  Time: 09:30 AM", "Room No: CDS 104"],
+        ["5th Sem", "3rd Sem"],
+        [["1DS23CY001", "1DS24CY001"], ["1DS23CY002", "Empty"]],
+    )
+    docx_path.write_bytes(docx_bytes)
 
     docx_res = parse_seating_file(docx_path)
     assert docx_res.sessions[0].exam_date == "2026-12-11"
@@ -410,16 +406,9 @@ def test_blue_book_count_mismatch_and_late_alert_timing(tmp_path: Path):
 
 
 def test_scanned_pdf_triggers_vision_and_requires_confirmation(tmp_path: Path, monkeypatch):
-    # Create an image-only (scanned) PDF with zero extractable text
-    import pymupdf
-
+    # Create an image-only / non-text PDF with zero extractable text
     scanned_pdf = tmp_path / "scanned_seating.pdf"
-    doc = pymupdf.open()
-    page = doc.new_page()
-    # Draw a blank rectangle only (no text characters)
-    page.draw_rect(pymupdf.Rect(50, 50, 200, 100))
-    doc.save(str(scanned_pdf))
-    doc.close()
+    SimpleDocTemplate(str(scanned_pdf), pagesize=A4).build([Spacer(1, 200)])
 
     # Without GEMINI_API_KEY or OPENROUTER_API_KEY, scanned PDF raises a clear error instead of guessing
     with pytest.raises(SeatingParseError, match="scanned image PDF"):
@@ -715,3 +704,107 @@ def test_staff_duty_allotment_pdf_format(tmp_path: Path):
     assert "Mathews Kuruvila" in text
     assert "Detailed Invigilator Allocation & Confirmation Record" not in text
     assert export_allocations_docx(allocs)[:2] == b"PK"
+
+
+def test_google_credentials_loaded_from_env_json(tmp_path: Path):
+    import json
+    from src.config import GOOGLE_SCOPES
+    from src.google_services import get_google_credentials, has_google_token_configured
+
+    token_payload = json.dumps(
+        {
+            "token": "ya29.test-access-token",
+            "refresh_token": "1//test-refresh-token",
+            "token_uri": "https://oauth2.googleapis.com/token",
+            "client_id": "test-client-id",
+            "client_secret": "test-client-secret",
+            "scopes": GOOGLE_SCOPES,
+            "expiry": "2099-01-01T00:00:00Z",
+        }
+    )
+    cfg = Settings(
+        google_credentials_path=tmp_path / "missing_creds.json",
+        google_token_path=tmp_path / "missing_token.json",
+        google_token_json=token_payload,
+    )
+    assert has_google_token_configured(cfg) is True
+    creds = get_google_credentials(cfg)
+    assert creds.valid is True
+    assert creds.token == "ya29.test-access-token"
+
+
+def test_fastapi_end_to_end_and_confirmation_callback(tmp_path: Path, monkeypatch):
+    from fastapi.testclient import TestClient
+
+    monkeypatch.setenv("DISABLE_SCHEDULER", "1")
+    import api as backend_api
+
+    db = Database(tmp_path / "api_test.db")
+    settings = Settings(
+        database_path=tmp_path / "api_test.db",
+        coordinator_email="coord@dsce.edu.in",
+        app_base_url="https://dsce-cia.netlify.app",
+    )
+    cal = StubCalendarClient()
+    gmail = StubGmailClient()
+    svc = InvigilationService(db=db, calendar_client=cal, gmail_client=gmail, settings=settings)
+
+    backend_api.app.state.service_factory = lambda: svc
+    try:
+        with TestClient(backend_api.app) as client:
+            h = client.get("/api/health")
+            assert h.status_code == 200
+            assert h.json()["app_base_url"] == "https://dsce-cia.netlify.app"
+
+            r_t = client.post(
+                "/api/teachers",
+                json={"name": "Dr. Asha", "email": "asha@dsce.edu.in", "short_code": "DA"},
+            )
+            assert r_t.status_code == 200
+
+            seating_txt = b"Date: 2026-12-12\nTime: 09:30 AM\nRoom No: CDS 104\n5th Sem: 20\n3rd Sem: 15\n"
+            r_parse = client.post(
+                "/api/seating/parse",
+                files={"files": ("seating.txt", seating_txt, "text/plain")},
+            )
+            assert r_parse.status_code == 200
+            parsed = r_parse.json()
+            assert len(parsed["sessions"]) == 1
+
+            r_conf = client.post(
+                "/api/seating/confirm",
+                json={"source_file": parsed["source_file"], "sessions": parsed["sessions"]},
+            )
+            assert r_conf.status_code == 200
+            session_id = r_conf.json()["session_ids"][0]
+
+            r_alloc = client.post("/api/allocations/auto", json={"check_calendar": False})
+            assert r_alloc.status_code == 200
+            assert r_alloc.json()["assigned_count"] == 1
+            alloc = r_alloc.json()["assigned"][0]
+
+            # Email link must point to public APP_BASE_URL (Netlify), not localhost
+            assert "https://dsce-cia.netlify.app/?action=confirm&token=" in gmail.sent_emails[0]["text_body"]
+
+            # Teacher clicks Confirm link -> hits /api/respond -> confirms + creates calendar event
+            r_resp = client.get(
+                "/api/respond",
+                params={"action": "confirm", "token": alloc["confirmation_token"]},
+            )
+            assert r_resp.status_code == 200
+            assert r_resp.json()["allocation"]["status"] == "Confirmed"
+            assert len(cal.created_events) == 1
+
+            r_pdf = client.get("/api/allocations/export/pdf")
+            assert r_pdf.status_code == 200
+            assert r_pdf.content.startswith(b"%PDF")
+
+            r_bb = client.post(
+                f"/api/blue-books/{session_id}/received",
+                json={"blue_books_received": 35, "remarks": "all ok", "auto_reset_when_all_returned": True},
+            )
+            assert r_bb.status_code == 200
+            assert r_bb.json()["status"] == "Received"
+            assert r_bb.json()["auto_reset"] is True
+    finally:
+        backend_api.app.state.service_factory = None
